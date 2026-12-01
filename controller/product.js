@@ -1102,8 +1102,27 @@ class ProductManagement {
         return res.status(200).json({ QuoteProduct: [] });
       }
 
-      const filter = ids.length ? { _id: { $in: ids } } : {};
-      const Product = await ProductManagementModel.find(filter).lean();
+      /**
+       * Served from memory.
+       *
+       * Reading the catalogue costs about three and a half seconds against
+       * Atlas, and eleven screens ask for it - every quotation, order and
+       * enquiry detail page - so it was three and a half seconds added to
+       * each of them, every time, for a catalogue that changes when somebody
+       * edits a product and not otherwise. Narrowing by ids is done over the
+       * copy in memory rather than by asking Mongo again, so the screens that
+       * do pass ids are served just as quickly.
+       */
+      let all = listCache.get(listCache.KEYS.quoteProducts);
+      if (!all) {
+        all = await ProductManagementModel.find({}).lean();
+        listCache.set(listCache.KEYS.quoteProducts, all);
+      }
+
+      const wanted = new Set(ids.map(String));
+      const Product = ids.length
+        ? all.filter((p) => wanted.has(String(p._id)))
+        : all;
 
       /* find() resolves to an array, never null, so the old `if (Product)`
          left no path that answered at all when it was empty. */

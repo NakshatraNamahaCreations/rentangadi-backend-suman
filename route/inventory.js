@@ -5,7 +5,9 @@ const listCache = require("../utils/listCache");
 
 /* Reserving or releasing stock changes every product's StockAvailable, so
    the cached product list is dropped on any change made here. */
-router.use(listCache.invalidateOn(listCache.KEYS.products));
+router.use(
+  listCache.invalidateOn(listCache.KEYS.products, listCache.KEYS.quoteProducts)
+);
 const inventoryController = require("../controller/inventory");
 
 router.post("/createinventory", inventoryController.updateInventory);

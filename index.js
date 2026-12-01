@@ -313,6 +313,15 @@ const { buildProductList } = require("./controller/product");
 
 listCache.register(listCache.KEYS.products, buildProductList);
 
+/* The same catalogue without the stock figures, which is what the quotation,
+   order and enquiry screens read. Warmed here so none of them ever pays for
+   the read itself. */
+const ProductManagementModel = require("./model/product");
+
+listCache.register(listCache.KEYS.quoteProducts, () =>
+  ProductManagementModel.find({}).lean()
+);
+
 mongoose.connection.once("open", () => listCache.start());
 
 const PORT = process.env.PORT || 8000;

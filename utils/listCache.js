@@ -25,6 +25,10 @@ const KEYS = {
   quotations: "list:quotations",
   clients: "list:clients",
   products: "list:products",
+  /* The product documents as they are stored. Separate from `products`,
+     which is the same catalogue with live stock worked out on top: the
+     quotation and order screens want the plain documents. */
+  quoteProducts: "list:quoteProducts",
 };
 
 const get = (key) => cache.get(key);

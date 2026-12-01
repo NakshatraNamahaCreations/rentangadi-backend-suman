@@ -5,7 +5,9 @@ const listCache = require("../utils/listCache");
 
 /* Any non-GET here may have changed a product, so the cached list is
    dropped once the response is on its way. */
-router.use(listCache.invalidateOn(listCache.KEYS.products));
+router.use(
+  listCache.invalidateOn(listCache.KEYS.products, listCache.KEYS.quoteProducts)
+);
 const ProductManagemntController = require("../controller/product");
 
 const multer = require("multer");
