@@ -10,6 +10,7 @@ const Clientmodel = require("../model/clients");
 const Quotationmodel = require("../model/quotations");
 const ProductManagementModel = require("../model/product");
 const { compareDates } = require("../utils/dateString");
+const { resolveClientName } = require("../utils/resolveClientName");
 const { grownTotal } = require("../utils/propagateProduct");
 const OrderModel = require("../model/order"); // ✅ update if your model file name is orders/orderModel
 const moment = require("moment");
@@ -73,6 +74,18 @@ class Enquiry {
 
     try {
 
+      /* Before anything else, and before the enquiryId counter is spent: a
+         caller that sends no client name gets it looked up from clientId.
+         Without this the enquiry is saved nameless and reads "Unnamed client"
+         on every screen from then on. */
+      const resolvedClientName = await resolveClientName(clientName, clientId);
+      if (!resolvedClientName) {
+        return res.status(400).json({
+          message:
+            "Client name is missing and could not be found from the selected client. Please log out, log in again and retry.",
+        });
+      }
+
       const processedProducts = products.map((product, index) => {
         console.log(`product: `, product);
         const qty = parseInt(product.qty, 10);
@@ -121,7 +134,7 @@ class Enquiry {
         clientId,
         executiveId: updatedExecutiveId,
         enquiryId,
-        clientName,
+        clientName: resolvedClientName,
         executivename,
         endDate,
         products: processedProducts,
@@ -578,6 +591,20 @@ class Enquiry {
       // Optional: if you allow clientId update, validate it too
       if (updateData.clientId && !mongoose.Types.ObjectId.isValid(updateData.clientId)) {
         return res.status(400).json({ error: "Invalid clientId" });
+      }
+
+      /* This handler $sets whatever it is given, so an edit form that sends a
+         blank client name would wipe the one already on the record. Look it
+         up instead, and if even that comes back empty, drop the key so the
+         stored name survives untouched - an edit should never be able to
+         leave an enquiry nameless. */
+      if ("clientName" in updateData) {
+        const resolved = await resolveClientName(
+          updateData.clientName,
+          updateData.clientId || (await Enquirymodel.findById(id).select("clientId").lean())?.clientId
+        );
+        if (resolved) updateData.clientName = resolved;
+        else delete updateData.clientName;
       }
 
       const updatedEnquiry = await Enquirymodel.findOneAndUpdate(

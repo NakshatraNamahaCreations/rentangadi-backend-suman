@@ -6,6 +6,7 @@ const ProductManagementModel = require("../model/product");
 const InventoryModel = require("../model/inventory");
 const mongoose = require("mongoose");
 const { parseDate, dateDiff } = require("../utils/dateString");
+const { resolveClientName } = require("../utils/resolveClientName");
 const Order = require("../model/order");
 const Quotationmodel = require("../model/quotations");
 const Counter = require("../model/getNextSequence");
@@ -236,13 +237,18 @@ class order {
       // throw new Error('error')
       // return
 
+      /* Same guard as the enquiry and the quotation: an order must never be
+         stored without the client name, because nothing downstream looks it
+         up again. */
+      const resolvedClientName = await resolveClientName(clientName, clientId);
+
       // Create the order after inventory updates
       const newOrder = new ordermodel({
         quoteId,
         clientId,
         executiveId: updatedExecutiveId,
         invoiceId,
-        clientName,
+        clientName: resolvedClientName,
         clientNo,
         executivename,
         slots,

@@ -32,7 +32,11 @@ const EnquirySchema = new mongoose.Schema(
     // },
     clientName: {
       type: String,
-      require: true,
+      /* Spelled `require` here until Dec 2026, which Mongoose silently
+         ignores - that is why an enquiry could be saved with no client name
+         at all and read "Unnamed client" ever after. The controllers now fill
+         it from clientId before saving; this is the last line of defence. */
+      required: true,
     },
     executivename: {
       type: String,

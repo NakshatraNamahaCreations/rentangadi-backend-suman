@@ -16,6 +16,7 @@ const {
 const cache = new NodeCache({ stdTTL: 100, checkperiod: 120 });
 const moment = require("moment");
 const { parseDate } = require("../utils/dateString");
+const { resolveClientName } = require("../utils/resolveClientName");
 const Enquirymodel = require("../model/enquiry");
 const dayjs = require('dayjs'); // Import Day.js
 const customParseFormat = require('dayjs/plugin/customParseFormat');
@@ -334,6 +335,11 @@ class Quotations {
       //------
 
 
+      /* A quotation copies the client name from whatever raised it, so a
+         blank one on the enquiry would be carried straight through. Fall back
+         to the client record rather than storing the blank. */
+      const resolvedClientName = await resolveClientName(clientName, clientId);
+
       // Create the new quotation
       const newQuotation = new Quotationmodel({
         enquiryId,
@@ -341,7 +347,7 @@ class Quotations {
         clientId,
         executiveId: updatedExecutiveId,
         quoteId: nextQuoteId,
-        clientName,
+        clientName: resolvedClientName,
         Products,
         clientNo,
         address,
