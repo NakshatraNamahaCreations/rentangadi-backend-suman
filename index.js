@@ -270,41 +270,66 @@ const listFields = require("./utils/listFields");
    instead of downloading every quotation and every order to derive it. */
 const { withStage } = require("./utils/enquiryStage");
 
-listCache.register(listCache.KEYS.enquiries, async () =>
-  withStage(
-    await Enquirymodel.find({})
-      .populate("executiveId", "name")
-      .sort({ _id: -1 })
-      .select(listFields.ENQUIRIES)
-      .lean()
-  )
+/* The second function is the same read narrowed to what changed since a
+   given moment. It is what lets a newly saved enquiry appear on the list
+   screen straight away instead of after the full ten-second refresh - see
+   catchUp in utils/listCache.js. Both build a row the same way, so a row that
+   arrives early is shaped exactly like the one that replaces it. */
+const enquiryRows = (where) =>
+  Enquirymodel.find(where)
+    .populate("executiveId", "name")
+    .sort({ _id: -1 })
+    .select(listFields.ENQUIRIES)
+    .lean();
+
+listCache.register(
+  listCache.KEYS.enquiries,
+  async () => withStage(await enquiryRows({})),
+  async (since) => withStage(await enquiryRows({ updatedAt: { $gt: since } }))
 );
 
-listCache.register(listCache.KEYS.orders, () =>
-  ordermodel.find({}).sort({ _id: -1 }).select(listFields.ORDERS).lean()
+const orderRows = (where) =>
+  ordermodel.find(where).sort({ _id: -1 }).select(listFields.ORDERS).lean();
+
+listCache.register(
+  listCache.KEYS.orders,
+  () => orderRows({}),
+  (since) => orderRows({ updatedAt: { $gt: since } })
 );
 
 /* Each quotation carries what became of the order raised from it, so the
    quotation screens do not download every order to find out. */
 const { withOrderState } = require("./utils/quotationStage");
 
-listCache.register(listCache.KEYS.quotations, async () =>
-  withOrderState(
-    await Quotationmodel.find({})
-      .sort({ _id: -1 })
-      .select(listFields.QUOTATIONS)
-      .lean()
-  )
+const quotationRows = (where) =>
+  Quotationmodel.find(where).sort({ _id: -1 }).select(listFields.QUOTATIONS).lean();
+
+listCache.register(
+  listCache.KEYS.quotations,
+  async () => withOrderState(await quotationRows({})),
+  async (since) => withOrderState(await quotationRows({ updatedAt: { $gt: since } }))
 );
 
 const UserModel = require("./model/user"); // clients live in the user collection, role: "client"
 
-listCache.register(listCache.KEYS.clients, () =>
-  UserModel.find({ role: "client" })
+const clientRows = (where) =>
+  UserModel.find({ role: "client", ...where })
     .populate({ path: "executives", select: listFields.CLIENT_EXECUTIVES })
     .select(listFields.CLIENTS)
     .sort({ createdAt: -1 })
-    .lean()
+    .lean();
+
+/* The second argument is the catch-up: the clients written since the last
+   full read. Without one, a client saved on the Add screen was not in the
+   list the Add screen then sends you to - the cached copy was from before
+   the save, and the full refresh behind it takes a couple of seconds. The
+   list is newest first and a client created just now is newest by both
+   createdAt and _id, so merging it at the front puts it exactly where it
+   belongs. */
+listCache.register(
+  listCache.KEYS.clients,
+  () => clientRows({}),
+  (since) => clientRows({ updatedAt: { $gt: since } })
 );
 
 /* The product list needs live stock figures recomputed from the inventory

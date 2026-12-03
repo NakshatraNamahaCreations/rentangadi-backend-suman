@@ -282,6 +282,12 @@ class Clients {
 
   async getallClients(req, res) {
     try {
+      /* The Add screen sends the user straight here, and that request can
+         beat the catch-up the save started by a few tens of milliseconds.
+         Waiting out a catch-up already in flight - capped, so nothing hangs
+         on it - is what makes a new client show up at once. */
+      await listCache.settled(listCache.KEYS.clients);
+
       const hit = listCache.get(listCache.KEYS.clients);
       if (hit) return res.json({ Client: hit });
 
@@ -497,6 +503,15 @@ class Clients {
 
       // Commit the transaction
       await session.commitTransaction();
+
+      /* Out of the cached list now.
+         The catch-up that the route's invalidate starts cannot do this: a
+         document that has been deleted matches no query, so nothing brings
+         back the news that it is gone. Without this the list keeps serving
+         the deleted client for the couple of seconds the full refresh takes
+         - and the screen refetches immediately after deleting, so it would
+         get the row straight back and then watch it vanish on its own. */
+      listCache.remove(listCache.KEYS.clients, id);
 
       return res.json({ success: "Successfully deleted client and all associated executives" });
     } catch (error) {

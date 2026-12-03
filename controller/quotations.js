@@ -866,6 +866,12 @@ class Quotations {
          day a quotation sits on, the same day the calendar draws it. */
       const month = monthFilter("quoteDate", req.query.month);
 
+      /* A save that is still being folded into the cached list finishes in a
+         few milliseconds; wait for it, so the screen the Create page sends the
+         user to shows the row it has just saved. Returns at once when nothing
+         is in flight. */
+      await listCache.settled(listCache.KEYS.quotations);
+
       const isDefaultCall = !limit && !full && !month;
       const hit = !limit && !full ? listCache.get(listCache.KEYS.quotations) : null;
 
@@ -1298,6 +1304,9 @@ class Quotations {
     try {
       const data = await Quotationmodel.deleteOne({ _id: id });
       if (data.deletedCount > 0) {
+        /* Same as the enquiry delete: off the cached list now, rather than
+           when the full refresh lands. */
+        listCache.remove(listCache.KEYS.quotations, id);
         return res.json({ success: "Successfully deleted" });
       } else {
         return res.status(404).json({ error: "quotation not found" });

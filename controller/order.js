@@ -1323,6 +1323,12 @@ class order {
       const LIST_FIELDS = listFields.ORDERS;
 
       /* Only the plain call is cached; paginated ones are already fast. */
+      /* A save that is still being folded into the cached list finishes in a
+         few milliseconds; wait for it, so the screen the Create page sends the
+         user to shows the row it has just saved. Returns at once when nothing
+         is in flight. */
+      await listCache.settled(listCache.KEYS.orders);
+
       const isDefaultCall = !limit && !full;
       if (isDefaultCall) {
         const hit = listCache.get(listCache.KEYS.orders);
@@ -1714,6 +1720,11 @@ class order {
 
       await session.commitTransaction();
       session.endSession();
+
+      /* Off the order list now. The quotation and enquiry lists change too -
+         what became of them - but only through the refresh below, because
+         those rows still exist and it is their derived state that moved. */
+      listCache.remove(listCache.KEYS.orders, order._id);
 
       listCache.invalidate(
         listCache.KEYS.orders,

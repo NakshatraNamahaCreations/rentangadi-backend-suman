@@ -58,6 +58,15 @@ const ProductManagementSchema = new mongoose.Schema({
   repairDescription: {
     type: String,
   },
+  /* When the units under repair are expected back.
+     Only meaningful while repairCount is above zero, and cleared by the
+     controller the moment it reaches zero. It is a date to work to, not a
+     trigger: nothing returns stock because a date passed - the Return
+     action on the Damaged/Lost screen is still the only thing that moves
+     units, so every change to stock stays something a person did. */
+  repairReadyDate: {
+    type: Date,
+  },
   // StockSold: {
   //   type: Number,
   //   default: 0, 

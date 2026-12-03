@@ -271,6 +271,12 @@ class Enquiry {
          cards headed "November 2026" counted all time. */
       const month = monthFilter("enquiryDate", req.query.month);
 
+      /* A save that is still being folded into the cached list finishes in a
+         few milliseconds; wait for it, so the screen the Create page sends the
+         user to shows the row it has just saved. Returns at once when nothing
+         is in flight. */
+      await listCache.settled(listCache.KEYS.enquiries);
+
       const isDefaultCall = !limit && !full && !month;
       const hit = !limit && !full ? listCache.get(listCache.KEYS.enquiries) : null;
 
@@ -525,6 +531,10 @@ class Enquiry {
     try {
       const data = await Enquirymodel.deleteOne({ _id: id });
       if (data.deletedCount > 0) {
+        /* Out of the cached list straight away. The refresh the route starts
+           when this response finishes would get there too, but twelve seconds
+           later - long enough to open the list and see the row still on it. */
+        listCache.remove(listCache.KEYS.enquiries, id);
         return res.json({ success: "Successfully deleted" });
       } else {
         return res.status(404).json({ error: "Enquiry not found" });

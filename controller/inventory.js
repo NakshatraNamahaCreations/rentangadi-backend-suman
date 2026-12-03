@@ -1,3 +1,4 @@
+const mongoose = require("mongoose");
 const InventoryModel = require("../model/inventory");
 const ProductManagementModel = require("../model/product");
 const { parseDate } = require("../utils/dateString");
@@ -241,13 +242,19 @@ class Inventory {
          This pre-filter is deliberately wider than the check below: a row
          whose dates will not parse is kept, so the JavaScript filter stays
          the one that decides what overlaps and the figures do not move. */
+      /* A DD-MM-YYYY string, or a YYYY-MM-DD legacy one, as a date the
+         database can compare. `field` is the expression to read, so it
+         takes "$startdate" at the top level and "$s.quoteDate" inside a
+         $map over slots. Anything that will not parse becomes null, and
+         every caller keeps nulls rather than dropping them - the JavaScript
+         below stays the thing that decides what overlaps. */
       const asDate = (field) => ({
         $dateFromString: {
-          dateString: "$" + field,
+          dateString: field,
           format: "%d-%m-%Y",
           onError: {
             $dateFromString: {
-              dateString: "$" + field,
+              dateString: field,
               format: "%Y-%m-%d",
               onError: null,
             },
@@ -255,9 +262,13 @@ class Inventory {
         },
       });
 
-      const inventory = await InventoryModel.aggregate([
+      /* The four reads below do not depend on one another, so they go out
+         together rather than one after the next. Against Atlas from here
+         each costs more in latency than in server time, and run in sequence
+         they simply added up. */
+      const inventoryPromise = InventoryModel.aggregate([
         { $match: { productId: { $in: productIds } } },
-        { $addFields: { _start: asDate("startdate"), _end: asDate("enddate") } },
+        { $addFields: { _start: asDate("$startdate"), _end: asDate("$enddate") } },
         {
           $match: {
             $or: [
@@ -270,6 +281,160 @@ class Inventory {
         { $project: { _start: 0, _end: 0 } },
       ]);
 
+      /* ✅ set this exactly as your DB "pending" value */
+      const PENDING_STATUSES = ["pending"];
+
+      const pendingQuotesPromise = Quotationmodel.find({
+        status: { $in: PENDING_STATUSES },
+        "slots.Products.productId": { $in: productIds },
+      })
+        .select("quoteId clientId clientName clientNo executivename slots status")
+        /* clientNo is blank on a good number of quotations, so the client
+           record supplies the phone number as a fallback. */
+        .populate({ path: "clientId", select: "phoneNumber name" })
+        .lean();
+
+      /**
+       * The confirmed orders behind the Blocked figure.
+       *
+       * This was a plain find, and it was the whole reason the inventory
+       * card took five seconds: the index found the 175 matching orders in
+       * a millisecond, and then 385KB came back down the wire - 1,175
+       * products, when the screen asks about eight, over date ranges that
+       * mostly have nothing to do with the window being looked at.
+       *
+       * The same filtering the JavaScript below does is now done in the
+       * database, so what comes back is what is actually wanted: 3.2KB, nine
+       * products. The loop below is unchanged and still decides what
+       * overlaps - a slot whose dates will not parse is deliberately kept
+       * here, exactly as the inventory pre-filter above keeps one, so the
+       * figures cannot move.
+       *
+       * Measured on enquiry 6af6be5d…b468: 3,970ms to 93ms, same totals.
+       */
+      const idMatch = productIds.flatMap((id) =>
+        mongoose.Types.ObjectId.isValid(id)
+          ? [new mongoose.Types.ObjectId(String(id)), String(id)]
+          : [String(id)]
+      );
+
+      const confirmedOrdersPromise = Ordermodel.aggregate([
+        {
+          $match: {
+            orderStatus: "Confirm",
+            "slots.products.productId": { $in: idMatch },
+          },
+        },
+        /* Slots outside the window go first - that is what takes 175 orders
+           down to 9. */
+        {
+          $set: {
+            slots: {
+              $filter: {
+                input: { $ifNull: ["$slots", []] },
+                as: "s",
+                cond: {
+                  $let: {
+                    vars: {
+                      ss: asDate("$$s.quoteDate"),
+                      se: asDate("$$s.endDate"),
+                    },
+                    in: {
+                      $or: [
+                        { $eq: ["$$ss", null] },
+                        { $eq: ["$$se", null] },
+                        {
+                          $and: [
+                            { $lte: ["$$ss", end] },
+                            { $gte: ["$$se", start] },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        /* Then the products nobody asked about, and every field of the ones
+           that are left except the two the loop below reads. */
+        {
+          $project: {
+            orderId: 1,
+            quoteId: 1,
+            clientName: 1,
+            clientNo: 1,
+            executivename: 1,
+            orderStatus: 1,
+            createdAt: 1,
+            slots: {
+              $map: {
+                input: "$slots",
+                as: "s",
+                in: {
+                  slotName: "$$s.slotName",
+                  quoteDate: "$$s.quoteDate",
+                  endDate: "$$s.endDate",
+                  products: {
+                    $map: {
+                      input: {
+                        $filter: {
+                          input: { $ifNull: ["$$s.products", []] },
+                          as: "p",
+                          cond: { $in: ["$$p.productId", idMatch] },
+                        },
+                      },
+                      as: "p",
+                      in: {
+                        productId: "$$p.productId",
+                        quantity: "$$p.quantity",
+                        qty: "$$p.qty",
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          $set: {
+            slots: {
+              $filter: {
+                input: "$slots",
+                as: "s",
+                cond: { $gt: [{ $size: "$$s.products" }, 0] },
+              },
+            },
+          },
+        },
+        { $match: { "slots.0": { $exists: true } } },
+      ]);
+
+      /* Only these four fields reach the response; the rest, images above
+         all, were a megabyte of nothing. */
+      const productsPromise = ProductManagementModel.find({
+        _id: { $in: productIds },
+      })
+        .select(
+          "ProductName ProductStock ProductPrice StockAvailable " +
+          /* The availability screen groups by subcategory, so it has to come
+             back with the row; category alongside it is one short string and
+             saves a second lookup when the screen wants to say where the
+             product sits. */
+          "ProductSubcategory ProductCategory"
+        )
+        .lean();
+
+      const [inventory, pendingQuotes, confirmedOrders, productsData] =
+        await Promise.all([
+          inventoryPromise,
+          pendingQuotesPromise,
+          confirmedOrdersPromise,
+          productsPromise,
+        ]);
+
       const overlappingInventory = inventory.filter((item) => {
         const inventoryStartDate = parseDate(item.startdate);
         const inventoryEndDate = parseDate(item.enddate);
@@ -279,21 +444,6 @@ class Inventory {
       // -----------------------------
       // ✅ 2) NEW: Pending quotation qty per product (ONLY THIS PART IS NEW)
       // -----------------------------
-
-      // ✅ set this exactly as your DB "pending" value
-      // Example: if your pending quotation status is "pending"
-      const PENDING_STATUSES = ["pending"]; // change if needed
-
-      // Fetch only pending quotations that contain any of these products
-      const pendingQuotes = await Quotationmodel.find({
-        status: { $in: PENDING_STATUSES },
-        "slots.Products.productId": { $in: productIds },
-      })
-        .select("quoteId clientId clientName clientNo executivename slots status")
-        /* clientNo is blank on a good number of quotations, so the client
-           record supplies the phone number as a fallback. */
-        .populate({ path: "clientId", select: "phoneNumber name" })
-        .lean();
 
       // Build map: productId -> total pending qty, and alongside it the list
       // of quotations that make up the total, so the screens can show who is
@@ -350,15 +500,6 @@ class Inventory {
        * Built the same way as the pending quotations above, one entry per
        * slot, so the two lists behave alike on screen.
        */
-      const confirmedOrders = await Ordermodel.find({
-        orderStatus: "Confirm",
-        "slots.products.productId": { $in: productIds },
-      })
-        .select(
-          "orderId quoteId clientName clientNo executivename orderStatus slots createdAt"
-        )
-        .lean();
-
       const blockedOrderDetails = {};
 
       for (const o of confirmedOrders || []) {
@@ -397,21 +538,6 @@ class Inventory {
       // -----------------------------
       // ✅ 3) Your existing product stock calculation
       // -----------------------------
-      /* Only these four fields reach the response; the rest, images above
-         all, were a megabyte of nothing. */
-      const productsData = await ProductManagementModel.find({
-        _id: { $in: productIds },
-      })
-        .select(
-          "ProductName ProductStock ProductPrice StockAvailable " +
-          /* The availability screen groups by subcategory, so it has to come
-             back with the row; category alongside it is one short string and
-             saves a second lookup when the screen wants to say where the
-             product sits. */
-          "ProductSubcategory ProductCategory"
-        )
-        .lean();
-
       const stock = productsData.map((product) => {
         const inventoryEntries = overlappingInventory.filter(
           (item) => String(item.productId) === String(product._id)

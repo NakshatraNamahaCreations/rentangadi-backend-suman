@@ -639,7 +639,8 @@ class ProductManagement {
   }
 
   async editDamagedProductManagement(req, res) {
-    const { productId, repairCount, lostCount, repairDescription } = req.body;
+    const { productId, repairCount, lostCount, repairDescription, repairReadyDate } =
+      req.body;
 
     console.log(`repairCount ${repairCount}`);
     console.log(`lostCount ${lostCount}`);
@@ -656,9 +657,36 @@ class ProductManagement {
 
     try {
 
+      /* Three cases, and they have to be kept apart:
+           - nothing under repair any more, so the date is meaningless and is
+             removed rather than left pointing at a repair that is finished;
+           - a date was sent, so it is stored (an empty string means "clear
+             it", which is how the dialog takes a date back out);
+           - nothing was sent at all, so whatever is stored stays. The Return
+             dialog posts only the counts, and it must not wipe the date for
+             the units still away.
+         An invalid date is refused rather than silently stored as null. */
+      const noRepairsLeft = (Number(repairCount) || 0) === 0;
+      const dateUpdate = {};
+      if (noRepairsLeft) {
+        dateUpdate.$unset = { repairReadyDate: "" };
+      } else if (repairReadyDate !== undefined) {
+        if (repairReadyDate === null || repairReadyDate === "") {
+          dateUpdate.$unset = { repairReadyDate: "" };
+        } else {
+          const when = new Date(repairReadyDate);
+          if (Number.isNaN(when.getTime())) {
+            await session.abortTransaction();
+            session.endSession();
+            return res.status(400).json({ error: "Ready-by date is not a date" });
+          }
+          dateUpdate.repairReadyDate = when;
+        }
+      }
+
       const updatedProduct = await ProductManagementModel.findByIdAndUpdate(
         { _id: productId },
-        { repairCount, lostCount, repairDescription },
+        { repairCount, lostCount, repairDescription, ...dateUpdate },
         { new: true }
       ).session(session);
 
