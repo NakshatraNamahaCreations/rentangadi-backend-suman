@@ -21,9 +21,15 @@ const QUOTATIONS =
   "inchargeName labourecharge transportcharge";
 
 /* quoteId links an order back to its quotation. slots.products is the bulk
-   of an order document and no list screen draws it, so it stays out. */
+   of an order document and no list screen draws it, so it stays out.
+ *
+ * GST is the rate, 18 on every one of the 1,751 orders sampled, and
+ * GrandTotal already has that tax inside it. The order screens show what a
+ * booking is worth before tax, so they need the rate to take it back off -
+ * one small number per row, about 15KB across the list. Quotations have
+ * carried it for the same reason since before this. */
 const ORDERS =
-  "orderId quoteId clientName clientNo executivename GrandTotal createdAt " +
+  "orderId quoteId clientName clientNo executivename GrandTotal GST createdAt " +
   "Address orderStatus slots.slotName slots.quoteDate slots.endDate " +
   "slots.quoteTime";
 
