@@ -504,6 +504,55 @@ class Quotations {
   // 15-03-25
 
 
+  /**
+   * Correct the quotation address in place.
+   *
+   * The address is typed once when the quotation is raised and is wrong
+   * often enough - a venue changes, or it was entered in a hurry - that
+   * reopening the whole update form to fix one line was the slow way round.
+   * This writes that one field and nothing else.
+   */
+  async updateAddress(req, res) {
+    try {
+      const { quotationId, address } = req.body;
+
+      if (!quotationId) {
+        return res.status(400).json({ message: "quotationId is required" });
+      }
+
+      const clean = String(address ?? "").trim();
+
+      /* Blank is refused rather than stored: every screen, the invoice and
+         the order sheet print this, and an address cleared by accident is
+         worse than one left wrong. */
+      if (!clean) {
+        return res.status(400).json({ message: "Address cannot be empty" });
+      }
+      if (clean.length > 500) {
+        return res.status(400).json({ message: "Address is too long" });
+      }
+
+      const updated = await Quotationmodel.findByIdAndUpdate(
+        quotationId,
+        { $set: { address: clean } },
+        { new: true }
+      );
+
+      if (!updated) {
+        return res.status(404).json({ message: "Quotation not found" });
+      }
+
+      return res.status(200).json({
+        message: "Address updated successfully",
+        address: clean,
+        updatedQuotation: updated,
+      });
+    } catch (err) {
+      console.error("updateAddress error:", err);
+      return res.status(500).json({ message: "Server error" });
+    }
+  }
+
   async updateQuotationById(req, res) {
     const session = await mongoose.startSession();
     session.startTransaction();

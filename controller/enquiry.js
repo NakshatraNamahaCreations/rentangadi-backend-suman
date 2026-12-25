@@ -165,6 +165,55 @@ class Enquiry {
     }
   }
 
+  /**
+   * Correct the enquiry address in place.
+   *
+   * The address is typed once when the enquiry is raised and is wrong
+   * often enough - a venue changes, or it was entered in a hurry - that
+   * reopening the whole update form to fix one line was the slow way round.
+   * This writes that one field and nothing else.
+   */
+  async updateAddress(req, res) {
+    try {
+      const { enquiryId, address } = req.body;
+
+      if (!enquiryId) {
+        return res.status(400).json({ message: "enquiryId is required" });
+      }
+
+      const clean = String(address ?? "").trim();
+
+      /* Blank is refused rather than stored: every screen, the invoice and
+         the order sheet print this, and an address cleared by accident is
+         worse than one left wrong. */
+      if (!clean) {
+        return res.status(400).json({ message: "Address cannot be empty" });
+      }
+      if (clean.length > 500) {
+        return res.status(400).json({ message: "Address is too long" });
+      }
+
+      const updated = await Enquirymodel.findByIdAndUpdate(
+        enquiryId,
+        { $set: { address: clean } },
+        { new: true }
+      );
+
+      if (!updated) {
+        return res.status(404).json({ message: "Enquiry not found" });
+      }
+
+      return res.status(200).json({
+        message: "Address updated successfully",
+        address: clean,
+        updatedEnquiry: updated,
+      });
+    } catch (err) {
+      console.error("updateAddress error:", err);
+      return res.status(500).json({ message: "Server error" });
+    }
+  }
+
   async updateEnquiries(req, res) {
     let { id } = req.params;
     let { GrandTotal, adjustments, discount, GST, hasBeenUpdated } = req.body;

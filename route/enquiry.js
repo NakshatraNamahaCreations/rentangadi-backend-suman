@@ -27,6 +27,7 @@ router.delete("/deleteEnquiry/:id", confirmPassword, EnquiryController.postdelet
 router.get("/getEnquiryaggbyid/:id", EnquiryController.getEnquiryaggredata);
 router.post("/add-products", EnquiryController.addProductsToEnquiry);
 router.put('/updateenquiries/:id', EnquiryController.updateEnquiries);
+router.put('/updateAddress', EnquiryController.updateAddress);
 router.put('/update-product-data/:id', EnquiryController.updateProductData);
 router.delete('/delete-product-data/:id', EnquiryController.deleteProductFromEnquiry);
 router.put('/add/:id', EnquiryController.addProductToEnquiry);

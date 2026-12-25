@@ -45,6 +45,7 @@ router.delete("/deleteOrder/:id", confirmPassword, orderController.deleteOrderBy
 router.put("/updateStatus/:id", orderController.updateStatus);
 router.put("/refurbishment/:id", orderController.refurbishment);
 router.put("/updateRemarks", orderController.updateRemarks);
+router.put("/updateAddress", orderController.updateAddress);
 
 router.get(
   "/products/sales/highest-lowest",

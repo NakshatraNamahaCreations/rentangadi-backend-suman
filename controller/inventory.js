@@ -2,6 +2,10 @@ const mongoose = require("mongoose");
 const InventoryModel = require("../model/inventory");
 const ProductManagementModel = require("../model/product");
 const { parseDate } = require("../utils/dateString");
+const {
+  peakReservedQty,
+  availableOverRange,
+} = require("../utils/availability");
 const moment = require("moment");
 const Quotationmodel = require("../model/quotations")
 const Ordermodel = require("../model/order")
@@ -445,10 +449,17 @@ class Inventory {
       // ✅ 2) NEW: Pending quotation qty per product (ONLY THIS PART IS NEW)
       // -----------------------------
 
-      // Build map: productId -> total pending qty, and alongside it the list
-      // of quotations that make up the total, so the screens can show who is
-      // holding the stock instead of just how much of it is held.
-      const pendingQuoteMap = {};
+      /* Build map: productId -> pending qty held on the worst single day,
+         and alongside it the list of quotations behind it, so the screens
+         can show who is holding the stock and not only how much.
+
+         The figure is a per-day peak for the same reason the reserved one
+         is: three pending quotations on three different days of a week are
+         not all holding the stock at once. Summed, it read as though they
+         were, and the screens raise an over-committed warning whenever the
+         pending figure passes what is available - so the sum produced that
+         warning on windows where nothing was actually over-committed. */
+      const pendingSlotsByProduct = {};
       const pendingQuoteDetails = {};
 
       for (const q of pendingQuotes || []) {
@@ -465,7 +476,14 @@ class Inventory {
             if (!productIds.includes(pid)) continue;
 
             const qty = Number(p.qty ?? p.quantity ?? 0);
-            pendingQuoteMap[pid] = (pendingQuoteMap[pid] || 0) + qty;
+
+            /* Shaped like an inventory row so the one availability helper
+               can measure these the same way it measures reservations. */
+            (pendingSlotsByProduct[pid] = pendingSlotsByProduct[pid] || []).push({
+              startdate: slot.quoteDate,
+              enddate: slot.endDate,
+              reservedQty: qty,
+            });
 
             // One entry per slot: the same quotation can hold a product over
             // two separate date ranges, and those are worth telling apart.
@@ -554,30 +572,17 @@ class Inventory {
         //   availableStock = Math.max(product.ProductStock - totalReserved, 0);
         // }
 
-        // Step 1: Build per-day reservation map
-        const dailyReservedMap = {};
-
-        for (const entry of inventoryEntries) {
-          const entryStart = parseDate(entry.startdate);
-          const entryEnd = parseDate(entry.enddate);
-
-          if (!entryStart || !entryEnd) continue;
-
-          for (let d = new Date(entryStart); d <= entryEnd; d.setDate(d.getDate() + 1)) {
-            const key = d.toISOString().split("T")[0];
-            dailyReservedMap[key] =
-              (dailyReservedMap[key] || 0) + (entry.reservedQty || 0);
-          }
-        }
-
-        // Step 2: Find MAX reserved in any single day
-        const maxReserved = Math.max(0, ...Object.values(dailyReservedMap));
-
-        // Step 3: Calculate available stock
+        /* The worst single day of the window, not the sum across it. The
+           rule lives in utils/availability so this screen and the
+           per-product check below cannot drift apart again - they had,
+           and the per-product one was the wrong half. */
+        const maxReserved = peakReservedQty(inventoryEntries, start, end);
         const availableStock = Math.max(product.ProductStock - maxReserved, 0);
 
-        const pendingQuotationQty = Number(
-          pendingQuoteMap[String(product._id)] || 0
+        const pendingQuotationQty = peakReservedQty(
+          pendingSlotsByProduct[String(product._id)] || [],
+          start,
+          end
         );
 
         return {
@@ -634,11 +639,15 @@ class Inventory {
       // const start = startDate.trim();
       // const end = endDate.trim();
 
-      const start = moment(startDate, "DD-MM-YYYY");
-      const end = moment(endDate, "DD-MM-YYYY");
+      /* parseDate, not moment, so this agrees with /filter to the day. */
+      const start = parseDate(startDate.trim());
+      const end = parseDate(endDate.trim());
 
-      console.log("start: ", start)
-      console.log("end: ", end)
+      if (!start || !end || isNaN(start) || isNaN(end)) {
+        return res.status(400).json({
+          message: "Start date and end date must be DD-MM-YYYY.",
+        });
+      }
 
       // Get the product details
       const product = await ProductManagementModel.findById(productId).lean();
@@ -650,14 +659,7 @@ class Inventory {
 
       // console.log("inventory: ", inventory)
 
-      // Filter inventory overlapping with the requested date range
-      const overlappingInventory = inventory.filter(item => {
-        const invStart = moment(item.startdate, "DD-MM-YYYY");
-        const invEnd = moment(item.enddate, "DD-MM-YYYY");
-        console.log("inv : ", invStart, invEnd)
-
-        return invStart.isSameOrBefore(end) && invEnd.isSameOrAfter(start);
-      });
+      /* The overlap test and the per-day peak both live in the helper, so
 
       // console.log("overlappingInventory1: ", overlappingInventory1)
 
@@ -672,21 +674,17 @@ class Inventory {
       //   ],
       // });
 
-      // Calculate total reserved quantity from the overlapping inventory
-      const totalReserved = overlappingInventory.reduce(
-        (sum, entry) => sum + (entry.reservedQty || 0),
-        0
+      /* Summing every overlapping reservation was the bug this replaces.
+         Stock comes back between bookings, so 8 chairs out on the 21st and 8
+         out on the 22nd is 8 held over 21-23, not 16. Booking a range has to
+         clear its busiest single day, which is what the helper returns. */
+      const availableStock = availableOverRange(
+        product.ProductStock,
+        inventory,
+        start,
+        end
       );
 
-      // If there are no overlapping reservations, use the product stock directly
-      let availableStock = product.ProductStock;
-
-      // If there are overlapping reservations, subtract the reserved quantity from the product stock
-      if (overlappingInventory.length > 0) {
-        availableStock = Math.max(product.ProductStock - totalReserved, 0); // Ensure no negative stock
-      }
-
-      console.log("overlappingInventory: ", overlappingInventory);
       console.log("available stock: ", availableStock);
 
       return res.status(200).json({ productId, availableStock });

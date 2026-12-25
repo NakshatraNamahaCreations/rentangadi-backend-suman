@@ -40,6 +40,7 @@ router.post('/addontherproductstoSlotsquotation', QuotationsController.addOnther
 router.post("/cancel/:id", QuotationsController.cancelQuotation);
 
 router.put("/update-quotation/:quotationId", QuotationsController.updateQuotationById);
+router.put("/updateAddress", QuotationsController.updateAddress);
 router.put("/reorder-products/:quotationId", QuotationsController.reorderSlotProducts);
 
 

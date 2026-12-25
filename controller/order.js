@@ -6,6 +6,7 @@ const ProductManagementModel = require("../model/product");
 const InventoryModel = require("../model/inventory");
 const mongoose = require("mongoose");
 const { parseDate, dateDiff } = require("../utils/dateString");
+const { peakReservedQty } = require("../utils/availability");
 const { resolveClientName } = require("../utils/resolveClientName");
 const Order = require("../model/order");
 const Quotationmodel = require("../model/quotations");
@@ -119,11 +120,15 @@ class order {
           });
           console.log("overlappingInventory: ", overlappingInventory)
 
-          // Calculate total reserved quantity
-          const totalReserved = overlappingInventory.reduce(
-            (sum, item) => sum + item.reservedQty,
-            0
-          );
+          /* The worst single day of the window, not the sum across it.
+             Stock comes back each day, so 3 held on 01-03 and 3 held on
+             02-03 is 3 held over 01-03 to 02-03, never 6. Summing refused
+             orders that were genuinely free: QT4212 asked for 3 Extension
+             Boxes of 6 across exactly those two days, the screen read the
+             peak from utils/availability and showed 3 free, and this check
+             summed to 6, read 0 free and threw "Insufficient stock". One
+             rule, in one place, so the two cannot disagree again. */
+          const totalReserved = peakReservedQty(overlappingInventory, start, end);
 
           const existingInventory = inventory.find(item =>
             item.productId === productId &&
@@ -441,9 +446,11 @@ class order {
       });
       console.log("overlappingInventory: ", overlappingInventory)
 
-      const totalReserved = overlappingInventory.reduce(
-        (sum, entry) => sum + (entry.reservedQty || 0),
-        0
+      /* Per-day peak, not the sum - see postaddorder above. */
+      const totalReserved = peakReservedQty(
+        overlappingInventory,
+        parseDate(quoteDate),
+        parseDate(endDate)
       );
 
       const findProd = await ProductManagementModel.findById(productId)
@@ -649,9 +656,11 @@ class order {
       });
       console.log("overlappingInventory: ", overlappingInventory)
 
-      const totalReserved = overlappingInventory.reduce(
-        (sum, entry) => sum + (entry.reservedQty || 0),
-        0
+      /* Per-day peak, not the sum - see postaddorder above. */
+      const totalReserved = peakReservedQty(
+        overlappingInventory,
+        parseDate(quoteDate),
+        parseDate(endDate)
       );
 
       const findProd = await ProductManagementModel.findById(productId)
@@ -862,9 +871,11 @@ class order {
       });
       console.log("overlappingInventory: ", overlappingInventory)
 
-      const totalReserved = overlappingInventory.reduce(
-        (sum, entry) => sum + (entry.reservedQty || 0),
-        0
+      /* Per-day peak, not the sum - see postaddorder above. */
+      const totalReserved = peakReservedQty(
+        overlappingInventory,
+        parseDate(quoteDate),
+        parseDate(endDate)
       );
 
       /* ProductIcon comes along so the line carries a picture onto the
@@ -2398,6 +2409,55 @@ class order {
       });
     } finally {
       session.endSession();
+    }
+  }
+
+  /**
+   * Correct the order address in place.
+   *
+   * The address is typed once when the order is raised and is wrong
+   * often enough - a venue changes, or it was entered in a hurry - that
+   * reopening the whole update form to fix one line was the slow way round.
+   * This writes that one field and nothing else.
+   */
+  async updateAddress(req, res) {
+    try {
+      const { orderId, address } = req.body;
+
+      if (!orderId) {
+        return res.status(400).json({ message: "orderId is required" });
+      }
+
+      const clean = String(address ?? "").trim();
+
+      /* Blank is refused rather than stored: every screen, the invoice and
+         the order sheet print this, and an address cleared by accident is
+         worse than one left wrong. */
+      if (!clean) {
+        return res.status(400).json({ message: "Address cannot be empty" });
+      }
+      if (clean.length > 500) {
+        return res.status(400).json({ message: "Address is too long" });
+      }
+
+      const updated = await Order.findByIdAndUpdate(
+        orderId,
+        { $set: { Address: clean } },
+        { new: true }
+      );
+
+      if (!updated) {
+        return res.status(404).json({ message: "Order not found" });
+      }
+
+      return res.status(200).json({
+        message: "Address updated successfully",
+        address: clean,
+        updatedOrder: updated,
+      });
+    } catch (err) {
+      console.error("updateAddress error:", err);
+      return res.status(500).json({ message: "Server error" });
     }
   }
 
